@@ -3,7 +3,7 @@ import type StreamBimType from 'streambim-widget-api';
 const StreamBIM=(window as unknown as {StreamBIM:typeof StreamBimType}).StreamBIM;
 import { collectDocuments, resolveDownloadLink } from './documents.mjs';
 import {streamBimOrigin,projectId,projectFromUrl} from './project-context.mjs';
-export type Drawing = {id:string;name:string;folder:string;size:number;revision?:number;modified:string;file?:File};
+export type Drawing = {id:string;name:string;folder:string;folderId?:string;size:number;revision?:number;modified:string;file?:File};
 export class ProjectSource {
  projectId='';
  origin='';
@@ -44,9 +44,22 @@ export class ProjectSource {
   this.projectId=projectId(await StreamBIM.API.getProjectId());
   this.connected=true;
  }
- async list():Promise<Drawing[]> {
+ async api(resource:string, method='GET', body?:unknown):Promise<any> {
+  if(!this.connected)throw new Error('Koble til StreamBIM først.');
+  if(!/^[a-z-]+(?:\/[a-zA-Z0-9-]+)?(?:\?.*)?$/.test(resource))throw new Error('Ugyldig prosjektforespørsel.');
+  const raw=await StreamBIM.API.makeApiRequest({url:`/project-${this.projectId}/api/v1/v2/${resource}`,method,body,accept:'application/vnd.api+json',contentType:'application/vnd.api+json'} as any);
+  return typeof raw==='string'&&raw?JSON.parse(raw):raw;
+ }
+ async resources(resource:string):Promise<any[]> {
+  const rows:any[]=[],seen=new Set<string>();
+  for(let skip=0;;){const res=await this.api(`${resource}?page[limit]=100&page[skip]=${skip}`);if(!Array.isArray(res?.data))throw new Error('Ugyldig svar fra StreamBIM.');if(!res.data.length)break;
+   let added=0;for(const row of res.data)if(!seen.has(String(row.id))){seen.add(String(row.id));rows.push(row);added++;}
+   if(!added)throw new Error('StreamBIM gjentok samme side.');skip+=res.data.length;if(Number.isFinite(res.meta?.total)&&skip>=res.meta.total)break;
+  }return rows.filter(r=>!r.attributes?.['is-deleted']);
+ }
+ async list(extension='dwg'):Promise<Drawing[]> {
   if(!this.connected) throw new Error('Koble til StreamBIM først.');
-  return collectDocuments((url:string)=>this.request(url),this.projectId);
+  return collectDocuments((url:string)=>this.request(url),this.projectId,extension);
  }
  async read(drawing:Drawing):Promise<ArrayBuffer> {
   if(drawing.file) return drawing.file.arrayBuffer();
@@ -68,10 +81,11 @@ export class ProjectSource {
   // directly when StreamBIM permits CORS; otherwise a fileServer is required.
   const download=target.origin===this.origin&&proxy?`${proxy}?${query}`:url;
   try {response=await fetch(download,{credentials:'omit',signal:AbortSignal.timeout(120000)});}
-  catch {throw new Error(staticHosting&&!fileServer?'Dokumentlisten er tilkoblet, men filnedlasting trenger en filserver eller CORS-tilgang fra StreamBIM. GitHub Pages kan ikke kjøre filserveren.':'Kunne ikke hente DWG-filen. Kontroller filserverens adresse og tilgang fra widgeten (CORS).');}
+  catch {throw new Error(staticHosting&&!fileServer?'Dokumentlisten er tilkoblet, men filnedlasting trenger en filserver eller CORS-tilgang fra StreamBIM. GitHub Pages kan ikke kjøre filserveren.':'Kunne ikke hente filen. Kontroller filserverens adresse og tilgang fra widgeten (CORS).');}
   if(!response.ok) throw new Error(`Kunne ikke laste ned ${drawing.name} (${response.status}). Prøv å oppdatere listen.`);
   const content=await response.arrayBuffer();
-  if(new TextDecoder().decode(content.slice(0,2))!=='AC') throw new Error('Nedlastingen var ikke en DWG-fil. Kontroller tilgangen i StreamBIM.');
+  const header=new TextDecoder().decode(content.slice(0,1024));
+  if(/\.pdf$/i.test(drawing.name)?!header.includes('%PDF-'):!header.startsWith('AC')) throw new Error('Nedlastingen var ikke en gyldig tegningsfil. Kontroller tilgangen i StreamBIM.');
   return content;
  }
 }

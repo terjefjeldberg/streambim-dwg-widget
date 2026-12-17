@@ -74,3 +74,24 @@ npm run build
 ```
 
 Testene dekker prosjektvalg på tvers av prosjekter og regioner, sidevis innhenting, duplikater, slettede filer, DWG-filtrering og nedlastingslenker. Visuell kontroll med reelle prosjektfiler skal gjentas ved vieweroppgraderinger.
+
+## PDF-verktøy
+
+Fanen **PDF-verktøy** bruker samme prosjektforbindelse og filserver som DWG. Den henter PDF-er fra Documents og bygger mappetreet fra prosjektets `folders`-ressurs, inkludert tomme mapper. Klikk et filnavn for å åpne; søket finner både filer og mapper. Lokale PDF-er kan åpnes uten tilkobling.
+
+- **Visning:** flere sider, zoom, tilpass side og dra for å panorere. Ctrl/rull zoomer. PDF-motoren lastes først når PDF-fanen åpnes. PDF.js-worker, fonter, CMaps og WASM leveres fra samme widgetadresse.
+- **Måling:** klikk to punkter med kjent avstand og oppgi lengden i meter, centimeter eller millimeter. Kalibreringen gjelder én side. Lengde og polygonareal bruker sidekoordinater og påvirkes ikke av zoom. Arealfelt fullføres med knappen **Fullfør felt**, Enter, dobbeltklikk eller ved å klikke startpunktet. Beregningene forutsetter samme målestokk i begge retninger på den aktuelle siden; ark med flere målestokker må behandles deretter.
+- **Markeringer:** frihånd, markering, pil, rektangel, ellipse, tekst og transparente polygonfelt. Farge og strektykkelse kan endres på valgt markering. Velg-verktøyet flytter markeringer; dobbeltklikk tekst for å redigere. Markeringslisten navigerer mellom sider. Angre/gjør om og sletting er tilgjengelig.
+- **Utkast:** IndexedDB lagrer markeringer og sidekalibrering i denne nettleseren, adskilt per StreamBIM-region, prosjekt, dokument, revisjon og PDF-fingeravtrykk. Original-PDF-en lagres ikke i IndexedDB. Statuslinjen varsler hvis nettleseren avviser lagringen. Utkast er ikke delt mellom brukere/enheter.
+- **PDF:** Last ned eller lagre en ny PDF i valgt Documents-mappe. Originaldokumentet overskrives ikke. Originalens vektortegning beholdes; markeringene legges som et transparent bildelag (opptil 3× sideoppløsning, begrenset til 24 megapiksler). Filen inneholder original-PDF og markeringer som vedlegg for videre redigering i widgeten. Dette øker filstørrelsen. Andre PDF-visere viser markeringene, men redigerer ikke widgetens markeringer separat.
+- **Capture:** Dra et utsnitt, eller klikk for hele siden. Forhåndsvisningen inkluderer markeringer og mål. Bildet kan lastes ned som PNG eller brukes til en ny Capture i prosjektets offentlige kanal. Brukeren velger bygg og status og skriver tittel/beskrivelse. Et utkast opprettes, bildet legges ved, og Capture publiseres. Ved feil beholdes mottatt Capture-ID for gjenforsøk mens dialogen er åpen. Capture er knyttet til kildedokument og sidenummer gjennom beskrivelsen; ingen 3D-posisjon blir gjettet.
+
+### Skrivetilgang og integrasjon
+
+Documents-lagring og Capture bruker autentiserte `makeApiRequest`-kall gjennom den aktive StreamBIM-verten. Opplastingsbilletter opprettes i `/v2/upload-tickets`; bytes sendes med PUT til billettens signerte lagringsadresse uten innloggingscookies. Siste steg oppretter dokumentet eller Capture-vedlegget. Dette krever brukerens relevante skrivetilgang og at fillageret tillater PUT fra widgetens opprinnelse (CORS). Filserveren for nedlasting er fortsatt skrivebeskyttet.
+
+Ressurser: `folders`, `documents`, `upload-tickets`, `buildings`, `topic-statuses`, `topics` og `attachments`. Capture publiseres med PATCH til det opprettede utkastet. Lagring vises som vellykket først når API-et bekrefter resultatet. Ved feil tilbys fortsatt lokal nedlasting.
+
+API-formene er kontrollert mot [n8n StreamBIM-integrasjonens implementasjon](https://github.com/byggstyrning/n8n-nodes-streambim), særlig `streamBimUploadTicket.ts`, `topic.ts` og `attachment.ts`, og widgetens eksisterende dokumentintegrasjon. De nye skriveoperasjonene er testet med mock av nettverk/API, men ikke mot et autentisert StreamBIM-prosjekt i utviklingsmiljøet. Verifiser mappevalg, CORS, rettigheter, Capture-status og publisering i testprosjekt før bred bruk.
+
+PDF-flyten er kontrollert i nettleser med tre sider, inkludert rotasjon og beskåret side: åpning, kalibrering, lengde/areal, norske tekster, PDF-eksport, redigerbar gjenåpning og PNG-capture. Automatisk kontroll av eksport bekrefter plasseringen av markering på rotert side.

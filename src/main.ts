@@ -20,6 +20,16 @@ document.querySelector('#app')!.innerHTML=`
  <dialog id="connection-dialog"><div class="dialog-header"><div><strong>Koble til StreamBIM</strong><p>Logg inn i prosjektet hvis du blir bedt om det.</p></div><button id="close-dialog" class="icon-button" aria-label="Lukk tilkoblingsvindu">${icon('close')}</button></div><iframe id="streambim-frame" title="StreamBIM-prosjekt for tilkobling" allow="fullscreen"></iframe><div class="dialog-footer">Vinduet lukkes automatisk når forbindelsen er klar.</div></dialog>`;
 const $=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const source=new ProjectSource();
+const tabs=document.createElement('nav');tabs.className='widget-tabs';tabs.setAttribute('aria-label','Velg tegningsverktøy');tabs.innerHTML='<button id="dwg-tab" role="tab" aria-selected="true">DWG</button><button id="pdf-tab" role="tab" aria-selected="false">PDF-verktøy</button>';tabs.setAttribute('role','tablist');document.querySelector('.brand')!.after(tabs);
+let pdfWorkspace:import('./pdf-workspace').PdfWorkspace|undefined;
+let pdfLoading:Promise<void>|undefined;
+let activeTab='dwg';
+async function switchTab(tab:string){activeTab=tab;$('dwg-tab').setAttribute('aria-selected',String(tab==='dwg'));$('pdf-tab').setAttribute('aria-selected',String(tab==='pdf'));document.querySelector('main')!.hidden=tab!=='dwg';
+ if(tab==='pdf'&&!pdfWorkspace){pdfLoading??=import('./pdf-workspace').then(({PdfWorkspace})=>{pdfWorkspace=new PdfWorkspace(source,connect);pdfWorkspace.root.hidden=activeTab!=='pdf';return pdfWorkspace.refresh();}).catch(e=>{notify(errorText(e));pdfLoading=undefined;});await pdfLoading;}
+ if(pdfWorkspace)pdfWorkspace.root.hidden=activeTab!=='pdf';
+ if(tab==='dwg')window.dispatchEvent(new Event('resize'));
+}
+$('dwg-tab').onclick=()=>void switchTab('dwg');$('pdf-tab').onclick=()=>void switchTab('pdf');
 const viewer=new CombinedViewer($('cad'),async(parent,name,path)=>{
  const drawing=findReference(drawings,parent,name,path);
  return drawing?{drawing,content:await source.read(drawing)}:undefined;
@@ -52,7 +62,7 @@ async function connect(){
  connecting=true;render();status('Kobler til StreamBIM…');
  try{await source.connect();$<HTMLDialogElement>('connection-dialog').close();$('connection-dot').classList.remove('neutral');$('project-label').innerHTML=`StreamBIM-prosjekt<small>Prosjekt ${escape(source.projectId)} · ${escape(new URL(source.origin).hostname)}</small>`;$('connect').innerHTML=`${icon('link')} Tilkoblet · ${source.projectId}`;$('empty-connect').textContent='Velg tegninger fra listen';$<HTMLButtonElement>('empty-connect').disabled=true;await refresh();}
  catch(e){notify(errorText(e));status('Tilkoblingen er ikke klar');}
- finally{connecting=false;render();}
+ finally{connecting=false;render();if(source.connected&&pdfWorkspace)void pdfWorkspace.refresh();}
 }
 async function openSelected(){
  if(busy)return;busy=true;$('busy').hidden=false;render();const errors:string[]=[];

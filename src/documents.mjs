@@ -1,13 +1,13 @@
-export function normalizeDocuments(rows) {
+export function normalizeDocuments(rows, extension = 'dwg') {
   const unique = new Map();
   for (const row of rows) {
     const a = row.attributes ?? row;
-    if (a['is-deleted'] || a.isDeleted || !/\.dwg$/i.test(a.filename ?? '')) continue;
-    unique.set(String(row.id), {id:String(row.id), name:a.filename, folder:a.path || 'Prosjektrot', size:Number(a.filesize)||0, revision:a.revision, modified:a['last-modified'] || a.uploadedDate || a['uploaded-date'] || ''});
+    if (a['is-deleted'] || a.isDeleted || !String(a.filename ?? '').toLowerCase().endsWith('.' + extension.toLowerCase())) continue;
+    unique.set(String(row.id), {id:String(row.id), name:a.filename, folderId:String(row.relationships?.parent?.data?.id ?? '0'), folder:a.path || 'Prosjektrot', size:Number(a.filesize)||0, revision:a.revision, modified:a['last-modified'] || a.uploadedDate || a['uploaded-date'] || ''});
   }
   return [...unique.values()].sort((a,b)=>a.folder.localeCompare(b.folder,'nb',{numeric:true}) || a.name.localeCompare(b.name,'nb',{numeric:true}));
 }
-export async function collectDocuments(request, projectId) {
+export async function collectDocuments(request, projectId, extension = 'dwg') {
   const rows = [], seen = new Set();
   for (let skip=0;;) {
     const query = new URLSearchParams({'page[limit]':'100','page[skip]':String(skip)});
@@ -22,7 +22,7 @@ export async function collectDocuments(request, projectId) {
     if (Number.isFinite(page.meta?.total) && skip >= page.meta.total) break;
     // Continue until empty even when the backend caps page size below our limit.
   }
-  return normalizeDocuments(rows);
+  return normalizeDocuments(rows, extension);
 }
 export function resolveDownloadLink(raw, projectId, origin) {
   let value = raw;
