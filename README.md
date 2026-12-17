@@ -95,3 +95,17 @@ Ressurser: `folders`, `documents`, `upload-tickets`, `buildings`, `topic-statuse
 API-formene er kontrollert mot [n8n StreamBIM-integrasjonens implementasjon](https://github.com/byggstyrning/n8n-nodes-streambim), særlig `streamBimUploadTicket.ts`, `topic.ts` og `attachment.ts`, og widgetens eksisterende dokumentintegrasjon. De nye skriveoperasjonene er testet med mock av nettverk/API, men ikke mot et autentisert StreamBIM-prosjekt i utviklingsmiljøet. Verifiser mappevalg, CORS, rettigheter, Capture-status og publisering i testprosjekt før bred bruk.
 
 PDF-flyten er kontrollert i nettleser med tre sider, inkludert rotasjon og beskåret side: åpning, kalibrering, lengde/areal, norske tekster, PDF-eksport, redigerbar gjenåpning og PNG-capture. Automatisk kontroll av eksport bekrefter plasseringen av markering på rotert side.
+
+### Automatisk vektorgeometri og snapping (1.2)
+
+Hver PDF-side analyseres ved første åpning. Eksisterende PDF-stier leses før PDF.js gjør dem om til interne Path2D-objekter. Linjer, rektangler og kurver transformeres til samme sidekoordinater som markeringene, inkludert roterte sider, CropBox, grafikkstakk, form-XObjects og klipping. Vanlige PDF-tekstoperasjoner behandles ikke som egne tegningslinjer. Kurver tilnærmes med korte segmenter med inntil ca. 0,15 PDF-punkts avvik. Valgfrie PDF-lag følger standard synlighet. PDF.js-versjonen er låst fordi det pakkede stiformatet er versjonsavhengig.
+
+**Snapp til tegningen** er slått på fra start. Lengde, areal, kalibrering, pil, rektangel, ellipse og fargefelt kan feste seg til endepunkter, midtpunkter, lokale linjekryss og nærmeste punkt på linje/kurve. Snappetoleransen er 10 skjermpiksler og følger zoom. En markør og etikett viser treffet. Hold Alt eller slå av avkryssingen for fri plassering. **Vis linjer** viser de gjenkjente linjene oppå originaltegningen; dette endrer ikke PDF-filen.
+
+Sider uten PDF-stier, og sider der et bilde dekker mer enn 45 % av arket, får i tillegg automatisk bildegjenkjenning. Et bilde på inntil 1400 piksler langs lengste side analyseres i en egen worker: terskling, fortynning til linjeskjelett og forenklede polylinjer. Dette er omtrentlig vektorisering, ikke gjenoppretting av originale CAD-objekter. Tekstkonturer kan også bli gjenkjent som linjer. Skannede og blandede sider merkes tydelig med gule bildelinjer og omtrentlige mål. Eksisterende PDF-geometri prioriteres foran bildelinjer. Nye mål på skannede og blandede sider merkes også med ≈ i markeringene, PDF-eksporten og capture-bildene. Målestokk må fortsatt kalibreres per side, og skannede mål kontrolleres mot målsettingen i tegningen.
+
+Bilder med tett mørkt innhold avvises som usikre. En analyse begrenses til 90 000 PDF-segmenter og 24 000 bildesegmenter. Bildeanalysen har tidsgrense og avbrytes ved dokument-/sidebytte; frie mål og markeringer forblir tilgjengelige. Resultatene gjenbrukes ved zoom og når siden åpnes igjen i samme dokumentøkt. Geometriindeksen er bare i nettleserminnet, og dokumentet sendes ikke til en vektoriseringstjeneste.
+
+Lagring og Capture fungerer som før. Den opprinnelige PDF-en bevares, mens målepunktene som lagres, bruker koordinatene man snappet til. Avledede bildelinjer blir ikke en ny CAD-fil ved PDF-eksport.
+
+Tester dekker ekte PDF-path-ekstraksjon, 0/90/180/270 graders rotasjon, beskjæring, nestede transformasjoner, klipping, kurver, treffgrenser, linjekryss og bildebasert linjegjenkjenning. Nettleserkontroll dekker synlig endepunktsmarkør, kalibrering, snappet lengdemåling, skannet PDF og blandet PDF.

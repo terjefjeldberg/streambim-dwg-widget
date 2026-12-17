@@ -8,6 +8,7 @@ export type Mark = {
   color: string;
   width: number;
   text?: string;
+  approximate?: boolean;
 };
 export type State = {
   version: 1;

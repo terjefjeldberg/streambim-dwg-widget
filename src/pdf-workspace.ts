@@ -23,6 +23,17 @@ import {
 } from "./pdf-project";
 import type { ProjectSource, Drawing } from "./streambim";
 import "./pdf.css";
+import { extractVectors, SnapIndex } from "./pdf-vectors.mjs";
+type Geometry = {
+  index: SnapIndex;
+  segments: any[];
+  vertices: any[];
+  nativeCount: number;
+  mode: string;
+  limited: boolean;
+  needsScan: boolean;
+  scanning: boolean;
+};
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 const pdfAssets = new URL(
   `${import.meta.env.BASE_URL}pdf-assets/`,
@@ -102,6 +113,13 @@ const bytesBlob = (bytes: Uint8Array, type: string) =>
 export class PdfWorkspace {
   root: HTMLElement;
   private source: ProjectSource;
+  private geometry = new Map<number, Geometry>();
+  private snapped?: { x: number; y: number; kind: string; source: string };
+  private scanVersion = 0;
+  private scanWorker?: Worker;
+  private scanTask?: pdfjs.RenderTask;
+  private cancelScan?: () => void;
+  private geometryLoading = new Map<number, Promise<Geometry>>();
   private connect: () => Promise<void>;
   private docs: Drawing[] = [];
   private folders: any[] = [];
@@ -150,6 +168,7 @@ export class PdfWorkspace {
     this.root.innerHTML = `<aside class="pdf-library"><div class="pdf-library-title"><div><span class="pdf-eyebrow">PROSJEKTETS DOCUMENTS</span><h1>PDF-verktøy <span id="pdf-count">0</span></h1></div><button id="pdf-refresh" class="pdf-icon" title="Oppdater dokumenter" aria-label="Oppdater dokumenter">${ico("refresh")}</button></div><label class="pdf-search">${ico("search")}<input id="pdf-search" type="search" placeholder="Søk i filer og mapper" aria-label="Søk i PDF-filer og mapper"></label><div id="pdf-tree" class="pdf-tree"></div><div class="pdf-library-bottom"><button id="pdf-local" class="pdf-btn">${ico("plus")} Åpne lokal PDF</button><input id="pdf-file" type="file" accept="application/pdf,.pdf" hidden><small>Samme mapper. Ett klikk for å åpne.</small></div></aside>
  <div class="pdf-workspace"><header class="pdf-docbar"><button id="pdf-folders" class="pdf-icon" aria-label="Vis eller skjul dokumentmapper" title="Dokumentmapper">${ico("folder")}</button><div class="pdf-doc-title"><strong id="pdf-name">Plass til alle detaljene</strong><small id="pdf-path">Åpne en PDF fra prosjektet eller maskinen din</small></div><button id="pdf-capture" class="pdf-btn" disabled>${ico("capture")} <span>Capture</span></button><button id="pdf-save" class="pdf-btn pdf-primary" disabled>${ico("save")} <span>Lagre PDF</span></button></header>
  <div id="pdf-controls" class="pdf-controls" hidden><div class="pdf-tools" role="toolbar" aria-label="PDF-verktøy">${tools.map(([id, label, key]) => `<button class="pdf-tool" data-tool="${id}" title="${label}${key ? ` (${key})` : ""}" aria-label="${label}" aria-pressed="${id === "hand"}">${ico(id)}<span>${label}</span></button>`).join("")}</div><div class="pdf-properties"><label class="pdf-color" title="Velg farge"><input id="pdf-color" type="color" value="#e64b4b" aria-label="Markeringsfarge"><span>Farge</span></label><label>Strek <select id="pdf-width" aria-label="Strektykkelse"><option value="1">Tynn</option><option value="2" selected>Normal</option><option value="4">Tykk</option></select></label><button id="pdf-calibrate" class="pdf-btn">${ico("calibrate")} <span id="pdf-scale-label">Still målestokk</span></button><button id="pdf-finish" class="pdf-btn pdf-primary" hidden>Fullfør felt</button><div class="pdf-property-spacer"></div><button id="pdf-undo" class="pdf-icon" title="Angre (Ctrl+Z)" aria-label="Angre">${ico("undo")}</button><button id="pdf-redo" class="pdf-icon" title="Gjør om (Ctrl+Shift+Z)" aria-label="Gjør om">${ico("redo")}</button><button id="pdf-delete" class="pdf-icon" title="Slett valgt markering" aria-label="Slett valgt markering" disabled>${ico("trash")}</button><button id="pdf-list-toggle" class="pdf-icon" title="Markeringsliste" aria-label="Vis eller skjul markeringsliste">${ico("list")}</button></div></div>
+ <div id="pdf-vectorbar" class="pdf-vectorbar" hidden><span id="pdf-vector-status" role="status" aria-live="polite">Analyserer tegningen…</span><div><label><input id="pdf-snap" type="checkbox" checked> Snapp til tegningen</label><label><input id="pdf-show-vectors" type="checkbox"> Vis linjer</label><small>Hold Alt for fri måling</small></div></div>
  <div class="pdf-content"><div id="pdf-stage" class="pdf-stage"><div id="pdf-paper" class="pdf-paper" hidden><canvas id="pdf-canvas"></canvas><canvas id="pdf-overlay" tabindex="0" aria-label="PDF-tegning. Velg et verktøy for å måle eller markere."></canvas></div><div id="pdf-empty" class="pdf-empty"><div class="pdf-empty-icon">${ico("file")}</div><span class="pdf-eyebrow">FRA TEGNING TIL AVKLARING</span><h2>Se. Mål. Marker.</h2><p>Hele tegningsgjennomgangen på ett sted.<br>Åpne en PDF og kom rett i gang.</p><button id="pdf-connect" class="pdf-btn pdf-primary">${ico("folder")} Hent prosjektets PDF-er</button><button id="pdf-empty-local" class="pdf-link">eller åpne en lokal fil</button><div class="pdf-empty-features"><span>${ico("length")} Presise mål</span><span>${ico("pen")} Tydelige markeringer</span><span>${ico("capture")} Del et utsnitt</span></div></div></div><aside id="pdf-marks" class="pdf-marks" hidden><div><strong>Markeringer</strong><span id="pdf-mark-count">0</span></div><div id="pdf-mark-list"></div></aside><div id="pdf-loading" class="pdf-loading" hidden><div class="spinner"></div><strong id="pdf-loading-label">Åpner PDF…</strong></div></div>
  <footer class="pdf-footer"><span id="pdf-hint" role="status">Velg en tegning fra mappene for å begynne</span><div id="pdf-pagination" hidden><button id="pdf-prev" class="pdf-icon" aria-label="Forrige side">‹</button><label>Side <input id="pdf-page" type="number" min="1" value="1" aria-label="Sidenummer"> / <span id="pdf-pages">1</span></label><button id="pdf-next" class="pdf-icon" aria-label="Neste side">›</button><i></i><button id="pdf-minus" class="pdf-icon" aria-label="Zoom ut">−</button><button id="pdf-zoom" class="pdf-zoom" title="Tilpass siden">100 %</button><button id="pdf-plus" class="pdf-icon" aria-label="Zoom inn">+</button><button id="pdf-fit" class="pdf-icon" title="Tilpass siden" aria-label="Tilpass siden">${ico("fit")}</button></div><span id="pdf-draft-status" aria-live="polite"></span></footer></div>
  <div id="pdf-toast" class="pdf-toast" role="status" hidden><span></span><button aria-label="Lukk melding">×</button></div>
@@ -175,6 +194,17 @@ export class PdfWorkspace {
     this.$<HTMLButtonElement>("capture").disabled = on || !this.pdf;
   }
   private bind() {
+    this.$("snap").onchange = () => {
+      this.snapped = undefined;
+      this.draw();
+    };
+    this.$("show-vectors").onchange = () => this.draw();
+    this.$("overlay").onpointerleave = () => {
+      if (!this.drawing && !this.drag) {
+        this.snapped = undefined;
+        this.draw();
+      }
+    };
     this.$("refresh").onclick = () => void this.refresh();
     this.$("connect").onclick = async () => {
       await this.connect();
@@ -482,6 +512,7 @@ export class PdfWorkspace {
   async open(d: Drawing) {
     if (this.busy) return;
     await this.flush();
+    this.$("toast").hidden = true;
     const token = ++this.generation;
     this.loading(true);
     let candidate: pdfjs.PDFDocumentProxy | undefined;
@@ -521,6 +552,10 @@ export class PdfWorkspace {
         await candidate.destroy();
         return;
       }
+      this.stopScan();
+      this.geometry.clear();
+      this.geometryLoading.clear();
+      this.snapped = undefined;
       this.renderTask?.cancel();
       await this.pdf?.destroy();
       this.pdf = candidate;
@@ -552,6 +587,7 @@ export class PdfWorkspace {
       this.$("empty").hidden = true;
       this.$("paper").hidden = false;
       this.$("controls").hidden = false;
+      this.$("vectorbar").hidden = false;
       this.$("pagination").hidden = false;
       this.$("pages").textContent = String(this.pdf.numPages);
       this.$<HTMLInputElement>("page").max = String(this.pdf.numPages);
@@ -572,6 +608,8 @@ export class PdfWorkspace {
   private async goPage(page: number) {
     if (!this.pdf || this.busy) return;
     page = Math.max(1, Math.min(this.pdf.numPages, Math.round(page) || 1));
+    this.stopScan();
+    this.snapped = undefined;
     this.page = page;
     this.draft = [];
     this.selected = undefined;
@@ -605,6 +643,186 @@ export class PdfWorkspace {
     stage.scrollLeft = x * this.zoom - stage.clientWidth / 2;
     stage.scrollTop = y * this.zoom - stage.clientHeight / 2;
   }
+  private stopScan() {
+    this.scanVersion++;
+    this.scanTask?.cancel();
+    this.cancelScan?.();
+    this.scanWorker?.terminate();
+    this.scanWorker = undefined;
+    this.cancelScan = undefined;
+    const record = this.geometry.get(this.page);
+    if (record?.scanning) {
+      record.scanning = false;
+      record.mode = record.nativeCount ? "vector" : "pending";
+    }
+  }
+  private async prepareGeometry(page: pdfjs.PDFPageProxy): Promise<Geometry> {
+    const known = this.geometry.get(page.pageNumber);
+    if (known) return known;
+    const pending = this.geometryLoading.get(page.pageNumber);
+    if (pending) return pending;
+    const doc = this.pdf;
+    const promise = (async () => {
+      try {
+        const [operators, config] = await Promise.all([
+          page.getOperatorList(),
+          doc!.getOptionalContentConfig(),
+        ]);
+        const native = extractVectors(
+          operators,
+          pdfjs.OPS,
+          page.getViewport({ scale: 1 }),
+          (group: any) => config.isVisible(group),
+        );
+        const record: Geometry = {
+          index: new SnapIndex(native.segments, native.vertices),
+          segments: native.segments,
+          vertices: native.vertices,
+          nativeCount: native.segments.length,
+          mode: native.segments.length ? "vector" : "pending",
+          limited: native.limited || native.skipped > 0,
+          needsScan: !native.segments.length || native.imageCoverage > 0.45,
+          scanning: false,
+        };
+        if (this.pdf === doc) this.geometry.set(page.pageNumber, record);
+        return record;
+      } catch {
+        const record: Geometry = {
+          index: new SnapIndex(),
+          segments: [],
+          vertices: [],
+          nativeCount: 0,
+          mode: "pending",
+          limited: false,
+          needsScan: true,
+          scanning: false,
+        };
+        if (this.pdf === doc) this.geometry.set(page.pageNumber, record);
+        return record;
+      }
+    })();
+    this.geometryLoading.set(page.pageNumber, promise);
+    return promise;
+  }
+  private vectorStatus() {
+    const record = this.geometry.get(this.page),
+      label = this.$("vector-status");
+    if (!record) {
+      label.textContent = "Analyserer tegningen…";
+      label.dataset.mode = "pending";
+      return;
+    }
+    const count = record.segments.length.toLocaleString("nb");
+    const text = record.scanning
+      ? `${record.nativeCount ? "Vektorer klare · " : ""}Gjenkjenner bildelinjer…`
+      : record.mode === "raster"
+        ? `${count} bildelinjer · omtrentlige mål`
+        : record.mode === "mixed"
+          ? `${count} linjer · bildelinjer er omtrentlige`
+          : record.mode === "vector"
+            ? `${count} vektorlinjer · klar for snapping`
+            : record.mode === "empty"
+              ? "Ingen sikre linjer funnet · mål fritt"
+              : "Analyserer tegningen…";
+    label.textContent = text + (record.limited ? " · begrenset analyse" : "");
+    label.dataset.mode = record.mode;
+    label.title =
+      record.mode === "raster" || record.mode === "mixed"
+        ? "Bildelinjer er beregnet fra piksler. Kontroller mål mot tegningens målsetting. Kalibrer siden før måling."
+        : "Geometrien hentes automatisk fra PDF-en. Kalibrer siden før måling.";
+  }
+  private async scanRaster(page: pdfjs.PDFPageProxy, record: Geometry) {
+    this.stopScan();
+    const version = this.scanVersion,
+      doc = this.pdf;
+    record.scanning = true;
+    record.mode = "pending";
+    this.vectorStatus();
+    try {
+      const base = page.getViewport({ scale: 1 }),
+        factor = Math.min(2, 1400 / Math.max(base.width, base.height)),
+        viewport = page.getViewport({ scale: factor });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      const task = page.render({
+        canvas,
+        canvasContext: canvas.getContext("2d")!,
+        viewport,
+      });
+      this.scanTask = task;
+      await task.promise;
+      if (version !== this.scanVersion || doc !== this.pdf) return;
+      const pixels = canvas
+        .getContext("2d")!
+        .getImageData(0, 0, canvas.width, canvas.height).data;
+      const worker = new Worker(
+        new URL("./pdf-raster-worker.ts", import.meta.url),
+        { type: "module" },
+      );
+      this.scanWorker = worker;
+      const result: any = await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          worker.terminate();
+          reject(new Error("Linjeanalysen tok for lang tid."));
+        }, 18000);
+        const done = () => {
+          clearTimeout(timer);
+          worker.terminate();
+          if (this.scanWorker === worker) this.scanWorker = undefined;
+        };
+        this.cancelScan = () => {
+          done();
+          resolve(undefined);
+        };
+        worker.onmessage = (e) => {
+          done();
+          e.data.error
+            ? reject(new Error(e.data.error))
+            : resolve(e.data.result);
+        };
+        worker.onerror = () => {
+          done();
+          reject(new Error("Linjeanalysen feilet."));
+        };
+        worker.postMessage(
+          {
+            pixels: pixels.buffer,
+            width: canvas.width,
+            height: canvas.height,
+            pageWidth: base.width,
+            pageHeight: base.height,
+          },
+          [pixels.buffer],
+        );
+      });
+      if (!result || version !== this.scanVersion || doc !== this.pdf) return;
+      record.segments.push(...result.segments);
+      record.vertices.push(...result.vertices);
+      record.index = new SnapIndex(record.segments, record.vertices);
+      record.limited ||= result.limited;
+      record.mode = result.segments.length
+        ? record.nativeCount
+          ? "mixed"
+          : "raster"
+        : record.nativeCount
+          ? "vector"
+          : "empty";
+      record.needsScan = false;
+    } catch (e) {
+      if (version !== this.scanVersion) return;
+      record.mode = record.nativeCount ? "vector" : "empty";
+      record.needsScan = false;
+      record.limited = true;
+    } finally {
+      if (version === this.scanVersion) {
+        record.scanning = false;
+        this.cancelScan = undefined;
+        this.vectorStatus();
+        this.draw();
+      }
+    }
+  }
   private async render() {
     if (!this.pdf) return;
     const seq = ++this.renderSeq;
@@ -615,6 +833,8 @@ export class PdfWorkspace {
     const base = page.getViewport({ scale: 1 });
     this.width = base.width;
     this.height = base.height;
+    const geometry = await this.prepareGeometry(page);
+    if (seq !== this.renderSeq) return;
     const viewport = page.getViewport({ scale: this.zoom });
     const paper = this.$("paper"),
       canvas = this.$<HTMLCanvasElement>("canvas");
@@ -658,6 +878,9 @@ export class PdfWorkspace {
     this.$<HTMLButtonElement>("next").disabled =
       this.page === this.pdf.numPages;
     this.draw();
+    this.vectorStatus();
+    if (geometry.needsScan && !geometry.scanning)
+      void this.scanRaster(page, geometry);
   }
   private draw() {
     const canvas = this.$<HTMLCanvasElement>("overlay");
@@ -666,6 +889,23 @@ export class PdfWorkspace {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.save();
     ctx.scale(canvas.width / this.width, canvas.height / this.height);
+    const geometry = this.geometry.get(this.page);
+    if (this.$<HTMLInputElement>("show-vectors").checked && geometry) {
+      ctx.save();
+      ctx.lineWidth = 1 / this.zoom;
+      ctx.globalAlpha = 0.65;
+      for (const source of ["vector", "raster"]) {
+        ctx.strokeStyle = source === "vector" ? "#008999" : "#c27d19";
+        ctx.beginPath();
+        for (const segment of geometry.segments) {
+          if (segment.source !== source) continue;
+          ctx.moveTo(segment.a.x, segment.a.y);
+          ctx.lineTo(segment.b.x, segment.b.y);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
     const marks = this.state.annotations.filter((a) => a.page === this.page);
     paint(ctx, marks, this.state.scales[this.page], this.selected);
     if (this.draft.length) {
@@ -692,6 +932,55 @@ export class PdfWorkspace {
         this.state.scales[this.page],
       );
     }
+    if (this.snapped) {
+      const p = this.snapped,
+        r = 6 / this.zoom;
+      ctx.save();
+      ctx.lineWidth = 2 / this.zoom;
+      ctx.strokeStyle = p.source === "raster" ? "#b47812" : "#008b9c";
+      ctx.fillStyle = "#fff";
+      ctx.beginPath();
+      if (p.kind === "endpoint") {
+        ctx.rect(p.x - r, p.y - r, r * 2, r * 2);
+      } else if (p.kind === "midpoint") {
+        ctx.moveTo(p.x, p.y - r);
+        ctx.lineTo(p.x + r, p.y + r);
+        ctx.lineTo(p.x - r, p.y + r);
+        ctx.closePath();
+      } else {
+        ctx.arc(p.x, p.y, r, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.stroke();
+      const label =
+        p.source === "raster"
+          ? "Bildelinje · omtrentlig"
+          : (
+              {
+                endpoint: "Endepunkt",
+                midpoint: "Midtpunkt",
+                intersection: "Kryss",
+                edge: "Linje",
+                curve: "Kurve",
+              } as Record<string, string>
+            )[p.kind];
+      ctx.font = `600 ${12 / this.zoom}px sans-serif`;
+      const tw = ctx.measureText(label).width;
+      let x = Math.min(p.x + r * 2, this.width - tw - 10 / this.zoom),
+        y = p.y < 30 / this.zoom ? p.y + 25 / this.zoom : p.y - 12 / this.zoom;
+      ctx.fillStyle = "#fff";
+      ctx.globalAlpha = 0.95;
+      ctx.fillRect(
+        x - 4 / this.zoom,
+        y - 14 / this.zoom,
+        tw + 8 / this.zoom,
+        20 / this.zoom,
+      );
+      ctx.fillStyle = p.source === "raster" ? "#9b650d" : "#006975";
+      ctx.globalAlpha = 1;
+      ctx.fillText(label, x, y);
+      ctx.restore();
+    }
     ctx.restore();
     this.$("finish").hidden = !(
       ["area", "fill"].includes(this.tool) && this.draft.length >= 3
@@ -711,6 +1000,7 @@ export class PdfWorkspace {
       tool = "calibrate";
     }
     this.tool = tool;
+    this.snapped = undefined;
     this.draft = [];
     this.cursor = undefined;
     this.drawing = false;
@@ -741,7 +1031,7 @@ export class PdfWorkspace {
   }
   private point(e: PointerEvent): Point {
     const r = this.$("overlay").getBoundingClientRect();
-    return {
+    const point = {
       x: Math.max(
         0,
         Math.min(this.width, ((e.clientX - r.left) / r.width) * this.width),
@@ -751,6 +1041,26 @@ export class PdfWorkspace {
         Math.min(this.height, ((e.clientY - r.top) / r.height) * this.height),
       ),
     };
+    this.snapped = undefined;
+    if (
+      this.$<HTMLInputElement>("snap").checked &&
+      !e.altKey &&
+      [
+        "length",
+        "area",
+        "calibrate",
+        "fill",
+        "rect",
+        "ellipse",
+        "arrow",
+      ].includes(this.tool)
+    ) {
+      this.snapped = this.geometry
+        .get(this.page)
+        ?.index.nearest(point, 10 / this.zoom);
+      if (this.snapped) return { x: this.snapped.x, y: this.snapped.y };
+    }
+    return point;
   }
   private down(e: PointerEvent) {
     if (
@@ -859,7 +1169,8 @@ export class PdfWorkspace {
       if (this.tool === "pen") this.draft.push(this.cursor);
       else this.draft[1] = this.cursor;
     }
-    if (this.draft.length) this.draw();
+    if (this.draft.length || this.snapped || this.geometry.has(this.page))
+      this.draw();
   }
   private async up(e: PointerEvent) {
     if (this.moving) {
@@ -905,6 +1216,9 @@ export class PdfWorkspace {
     this.state.annotations.push({
       id: crypto.randomUUID(),
       kind: this.tool,
+      approximate:
+        ["length", "area"].includes(this.tool) &&
+        this.geometry.get(this.page)?.mode !== "vector",
       page: this.page,
       points: structuredClone(this.draft),
       color: this.color,

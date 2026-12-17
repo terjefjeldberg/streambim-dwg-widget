@@ -938,3 +938,70 @@
   margin: 0;
   height: fit-content;
 }
+.pdf-vectorbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 20px;
+  background: #f8fbfb;
+  border-bottom: 1px solid #dce7e8;
+  font-size: 12px;
+  min-height: 41px;
+  flex-wrap: wrap;
+}
+.pdf-vectorbar > span {
+  color: #187d77;
+  font-weight: 600;
+}
+.pdf-vectorbar > span[data-mode="raster"],
+.pdf-vectorbar > span[data-mode="mixed"] {
+  color: #a46d15;
+}
+.pdf-vectorbar > span[data-mode="pending"],
+.pdf-vectorbar > span[data-mode="empty"] {
+  color: #748a94;
+}
+.pdf-vectorbar > div {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+}
+.pdf-vectorbar label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  color: #42636c;
+  font-size: 13px;
+}
+.pdf-vectorbar input {
+  margin: 0;
+}
+.pdf-vectorbar small {
+  color: #85989f;
+  font-size: 12px;
+}
+@media (max-width: 1000px) {
+  .pdf-vectorbar {
+    padding-inline: 12px;
+  }
+  .pdf-vectorbar small {
+    display: none;
+  }
+}
+@media (max-width: 600px) {
+  .pdf-vectorbar {
+    gap: 6px;
+    padding: 6px 12px;
+  }
+  .pdf-vectorbar > span {
+    font-size: 11px;
+  }
+  .pdf-vectorbar > div {
+    gap: 12px;
+  }
+  .pdf-vectorbar label {
+    font-size: 12px;
+  }
+}

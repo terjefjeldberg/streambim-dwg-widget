@@ -1,7 +1,7 @@
 {
   "name": "streambim-dwg-widget",
   "private": true,
-  "version": "1.1.0",
+  "version": "1.2.0",
   "type": "module",
   "license": "GPL-3.0-or-later",
   "scripts": {
@@ -17,7 +17,7 @@
     "@mlightcad/data-model": "1.15.21",
     "@mlightcad/libredwg-converter": "3.15.21",
     "pdf-lib": "^1.17.1",
-    "pdfjs-dist": "^5.4.624",
+    "pdfjs-dist": "5.4.624",
     "streambim-widget-api": "3.0.0"
   },
   "overrides": {

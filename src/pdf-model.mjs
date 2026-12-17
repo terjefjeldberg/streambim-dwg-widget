@@ -27,7 +27,7 @@ export function measurement(a, metersPerPoint) {
       ? polygonArea(a.points) * metersPerPoint ** 2
       : a.points.slice(1).reduce((s, p, i) => s + distance(a.points[i], p), 0) *
         metersPerPoint;
-  return `${value.toLocaleString("nb-NO", { maximumFractionDigits: 2 })} ${a.kind === "area" ? "m²" : "m"}`;
+  return `${a.approximate ? "≈ " : ""}${value.toLocaleString("nb-NO", { maximumFractionDigits: 2 })} ${a.kind === "area" ? "m²" : "m"}`;
 }
 export function validateState(value) {
   if (
@@ -53,6 +53,7 @@ export function validateState(value) {
     throw new Error("For mange markeringer.");
   for (const a of value.annotations) {
     if (
+      (a.approximate !== undefined && typeof a.approximate !== "boolean") ||
       !kinds.has(a.kind) ||
       !Number.isInteger(a.page) ||
       a.page < 1 ||

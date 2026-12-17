@@ -101,3 +101,31 @@ test("undo followed by a new edit discards the redo branch", () => {
   assert.equal(h.stack.length, 2);
   assert.deepEqual(JSON.parse(h.stack[1]), c);
 });
+
+test("approximate image-based measurements stay visibly approximate in saved markup labels", () => {
+  const mark = {
+    id: "m",
+    kind: "length",
+    page: 1,
+    color: "#112233",
+    width: 2,
+    points: [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+    ],
+    approximate: true,
+  };
+  assert.equal(measurement(mark, 0.1), "≈ 10 m");
+  assert.equal(
+    validateState({ version: 1, scales: { 1: 0.1 }, annotations: [mark] })
+      .annotations[0].approximate,
+    true,
+  );
+  assert.throws(() =>
+    validateState({
+      version: 1,
+      scales: {},
+      annotations: [{ ...mark, approximate: "yes" }],
+    }),
+  );
+});
